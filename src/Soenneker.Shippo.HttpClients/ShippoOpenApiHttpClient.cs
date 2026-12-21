@@ -16,9 +16,9 @@ public sealed class ShippoOpenApiHttpClient : IShippoOpenApiHttpClient
 {
     private readonly IHttpClientCache _httpClientCache;
     private readonly IConfiguration _config;
-    private readonly string _cacheKey = $"{nameof(ShippoOpenApiHttpClient)}-{Guid.NewGuid():N}";
+    private readonly string _cacheKey = CreateCacheKey();
 
-    private const string _prodBaseUrl = "https://api.goshippo.com/";
+    private static readonly Uri _prodBaseAddress = new("https://api.goshippo.com/");
 
     public ShippoOpenApiHttpClient(IHttpClientCache httpClientCache, IConfiguration config)
     {
@@ -28,22 +28,30 @@ public sealed class ShippoOpenApiHttpClient : IShippoOpenApiHttpClient
 
     public ValueTask<HttpClient> Get(CancellationToken cancellationToken = default)
     {
-        return _httpClientCache.Get(_cacheKey, (config: _config, baseUrl: _config["Shippo:ClientBaseUrl"] ?? _prodBaseUrl), static state =>
+        return _httpClientCache.Get(_cacheKey, _config, static config =>
         {
-            var apiKey = state.config.GetStringStrict("Shippo:ApiKey");
-            string authHeaderName = state.config["Shippo:AuthHeaderName"] ?? "Authorization";
-            string authHeaderValueTemplate = state.config["Shippo:AuthHeaderValueTemplate"] ?? "ShippoToken {token}";
-            string authHeaderValue = authHeaderValueTemplate.Replace("{token}", apiKey, StringComparison.Ordinal);
+            string? baseUrl = config["Shippo:ClientBaseUrl"];
+            var apiKey = config.GetStringStrict("Shippo:ApiKey");
+            string authHeaderName = config["Shippo:AuthHeaderName"] ?? "Authorization";
+            string? template = config["Shippo:AuthHeaderValueTemplate"];
+            string authHeaderValue = template is null ? "ShippoToken " + apiKey : template.Replace("{token}", apiKey, StringComparison.Ordinal);
 
             return new HttpClientOptions
             {
-                BaseAddress = new Uri(state.baseUrl),
+                BaseAddress = baseUrl is null ? _prodBaseAddress : new Uri(baseUrl),
                 DefaultRequestHeaders = new Dictionary<string, string>
                 {
                     {authHeaderName, authHeaderValue},
                 }
             };
         }, cancellationToken);
+    }
+
+    private static string CreateCacheKey()
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        Guid.NewGuid().TryWriteBytes(bytes);
+        return System.Buffers.Text.Base64Url.EncodeToString(bytes);
     }
 
     public void Dispose()
